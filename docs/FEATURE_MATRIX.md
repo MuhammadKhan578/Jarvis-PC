@@ -1,4 +1,4 @@
-# Jarvis PC v2.4.5 feature matrix
+# Jarvis PC v2.4.6 feature matrix
 
 This maps the public assistant checklist to concrete code and verification.
 “Implemented” does not mean a third-party account is magically available: live
@@ -7,7 +7,7 @@ token and the service must be online.
 
 | # | Capability | Implementation | Verification / boundary |
 |---|---|---|---|
-| 1 | Talk, type, listen, speak, personality, language | `jarvis.py`, `persona.py`, HUD chat/voice | English + Roman Urdu voice path and Urdu/English replies; natural-language Gemini routing. Mic/speaker devices are checked by diagnostics. |
+| 1 | Talk, type, listen, speak, personality, language | `jarvis.py`, `persona.py`, `nlu.py`, HUD chat/voice | English + Roman Urdu voice path and Urdu/English replies; natural-language Gemini routing. Hesitations, corrections and a few STT confusions are cleaned locally. Diagnostics reports the real input type and echo risk; see `docs/VOICE_LIMITS.md`. |
 | 2 | Dictate and write in Windows apps | `dictation.py` (`Ctrl+Alt+V`) | Voice-edit unit tests; real Windows typing/save tested through Notepad. Latency is measured and displayed—no fixed 240 ms guarantee. |
 | 3 | Control Windows | `computer.py`, original launcher/screen tools | Real Notepad focus/type/`ctrl+s`/close smoke test; high-impact actions require confirmation. |
 | 4 | Use a real browser | `browser.py` (Chromium DevTools) | Real isolated Brave test: open/read/find/input/contenteditable/click/safety. Dedicated persistent profile; experimental on changing sites. |
@@ -20,7 +20,7 @@ token and the service must be online.
 | 11 | Help other AI tools | `mcp.py`, `jarvis_mcp_server.py` | Real stdio initialize/tools/resources/ping test. Memory/calendar/style plus read-only workspace queries and cited research. |
 | 12 | Privacy and setup | `privacy.py`, `jarvis_config.py`, `core.py` | DPAPI for saved credentials, secret-log redaction, local data controls, no telemetry. Windows permission behavior is reported honestly. |
 | 13 | Best-use cases | Combined capabilities above | Voice control, dictation, memory, research, routines and connected tools are available through natural language. |
-| 14 | Important-action caution | `core.guard`, browser/UI/legacy tool guards | Send/delete/payment/purchase/account/overwrite/power/remote-write actions are blocked until confirmed; actions are audited locally. |
+| 14 | Important-action caution | `core.guard`, `power.py`, browser/UI/legacy tool guards | Send/delete/payment/purchase/account/overwrite/remote-write actions are blocked until confirmed. PC shutdown/restart/sleep use a local two-turn confirmation that a model or remote caller cannot mint; exact commands use `/t 0` and never `/f`. Other critical actions still use the existing guard. Actions are audited locally. See `docs/POWER_CONTROL.md`. |
 | 15 | Live ISS position | `showcase.py` | Real Open Notify endpoint plus a refreshable local HTML map; no key. Endpoint failure is reported honestly. |
 | 16 | Video understanding and cuts | `media_tools.py`, `imageio-ffmpeg` | Real FFprobe info, Gemini sampled-frame analysis, trim/cut/auto-cut FFmpeg tests with real generated MP4 outputs. Audio is not claimed for large videos. |
 | 17 | Photo understanding and edits | `media_tools.py`, Pillow | Real Gemini image analysis plus resize/crop/preset/rotate/flip/enhance/grayscale/sepia/blur/text tests. Source is never overwritten. |
@@ -52,3 +52,12 @@ token and the service must be online.
   user's private credentials. Their adapters were tested with deterministic
   mocked official-API responses and confirmation guards. Local media, UI, STT,
   TTS and non-writing network reads were exercised directly.
+- Voice limits are not aspirational claims. There is no acoustic echo
+  cancellation, noise suppression, music/vocal separation, local wake-word
+  detector, conversation timeout or voice barge-in. The wake word is checked
+  after cloud speech recognition. A virtual/loopback input is warned about and
+  labelled, not silently trusted. `docs/VOICE_LIMITS.md` has the mandatory
+  music-through-speakers result.
+- PC power confirmation is a local two-turn intent check, not biometric
+  authentication. `shutdown /t 0` may start before it can be cancelled. A
+  failed Windows command is reported as failed, never as success.

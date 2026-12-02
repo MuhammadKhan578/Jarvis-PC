@@ -523,7 +523,8 @@ def run_command(text="") -> dict:
     text = str(text or "").strip()
     if not text:
         return {"ok": False, "reply": "I did not receive a command. No action was taken."}
-    return {"ok": True, "text": text, "reply": phone_line._run_command(text)}
+    return {"ok": True, "text": text,
+            "reply": phone_line._run_command(text, source="device_link")}
 
 
 def _authorized(headers, body=None) -> bool:

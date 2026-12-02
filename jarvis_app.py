@@ -708,11 +708,18 @@ class App:
         lb.pack(side="left", fill="both", expand=True, padx=4, pady=4)
         sb.config(command=lb.yview)
 
+        try:
+            from jarvis_core.audio_frontend import is_virtual_input
+        except Exception:
+            def is_virtual_input(n):
+                return any(v in (n or "").lower() for v in VIRTUAL)
+
         active_idx = getattr(self.J, "ACTIVE_MIC_INDEX", None) if self.J else S.get("selected_mic_idx")
         sel_row = 0
         for row, (idx, name) in enumerate(mics):
             prefix = "► " if (active_idx == idx or (active_idx is None and S.get("mic_name") == name)) else "  "
-            lb.insert("end", f"{prefix}[ID {idx}] {name}")
+            tag = "   [VIRTUAL - NOT TRUSTED]" if is_virtual_input(name) else ""
+            lb.insert("end", f"{prefix}[ID {idx}] {name}{tag}")
             if active_idx == idx or (active_idx is None and S.get("mic_name") == name):
                 sel_row = row
 

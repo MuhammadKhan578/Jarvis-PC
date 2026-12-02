@@ -618,7 +618,7 @@ def _agi_session(rfile, wfile, peer=("unknown", 0)) -> str:
         else:
             try:
                 from . import phone_line
-                reply = phone_line._run_command(recognized)
+                reply = phone_line._run_command(recognized, source="asterisk")
             except Exception as exc:
                 status = "command_failed"
                 reply = "Command failed: " + core.truncate(str(exc), 160)

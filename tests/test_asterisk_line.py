@@ -248,7 +248,7 @@ class AsteriskLineTests(unittest.TestCase):
         recognizer = result["recognizer"]
         recognizer.recognize_google.assert_called_once()
         self.assertEqual(recognizer.recognize_google.call_args.kwargs["language"], "en-US")
-        result["run"].assert_called_once_with("what time is it")
+        result["run"].assert_called_once_with("what time is it", source="asterisk")
         self.assertTrue(any(re.fullmatch(r'STREAM FILE jarvis/reply_\S+ ""', line)
                             for line in written))
         self.assertEqual(written[-1], "HANGUP")
@@ -286,7 +286,7 @@ class AsteriskLineTests(unittest.TestCase):
     def test_tts_failure_streams_real_beep_and_continues(self):
         result = self._run_agi(tts_error=True)
         self.assertIn('STREAM FILE beep ""', result["written"])
-        result["run"].assert_called_once_with("what time is it")
+        result["run"].assert_called_once_with("what time is it", source="asterisk")
         self.assertEqual(result["written"][-1], "HANGUP")
 
     def test_tts_only_selects_male_voices(self):

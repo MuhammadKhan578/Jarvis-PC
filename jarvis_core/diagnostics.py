@@ -179,6 +179,15 @@ def run_checks(full: bool = True) -> dict:
     audio = _audio()
     add("Microphone", audio["ok"], f"{len(audio['microphones'])} input device(s)")
     add("Speakers", bool(audio["speakers"]), f"{len(audio['speakers'])} output device(s)")
+    try:
+        from . import audio_frontend
+        selected = str(core.G.get("ACTIVE_MIC_NAME") or "")
+        if not selected and audio["microphones"]:
+            selected = audio["microphones"][0]
+        cap = audio_frontend.capabilities(selected)
+        add("Voice front-end", True, audio_frontend.short_summary(cap))
+    except Exception as e:
+        add("Voice front-end", False, str(e))
     add("Browser automation", "not found" not in _browser(), _browser())
     disk_ok, disk_detail = _disk_health()
     add("Disk", disk_ok, disk_detail)
@@ -269,8 +278,20 @@ def diagnostics_operation(action: str = "full") -> str:
         return ("Internet is working — " if ok else "No internet — ") + detail
     if a in ("audio", "mic", "sound"):
         data = _audio()
-        return (f"Microphones ({len(data['microphones'])}): " + ", ".join(data["microphones"][:8]) +
-                f"\nSpeakers ({len(data['speakers'])}): " + ", ".join(data["speakers"][:8]))
+        out = (f"Microphones ({len(data['microphones'])}): " + ", ".join(data["microphones"][:8]) +
+               f"\nSpeakers ({len(data['speakers'])}): " + ", ".join(data["speakers"][:8]))
+        try:
+            from . import audio_frontend
+            selected = str(core.G.get("ACTIVE_MIC_NAME") or "")
+            if not selected and data["microphones"]:
+                selected = data["microphones"][0]
+            cap = audio_frontend.capabilities(selected)
+            out += "\n\n" + audio_frontend.report(cap)
+            out += "\n\nRecommendations:\n- " + "\n- ".join(
+                audio_frontend.recommendations(cap))
+        except Exception as e:
+            out += f"\nAudio capability report failed: {e}"
+        return out
     if a in ("fix", "repair"):
         return self_repair()
     result = run_checks(full=(a not in ("quick", "fast")))

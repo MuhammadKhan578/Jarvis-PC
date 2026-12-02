@@ -267,11 +267,13 @@ def _safe_dispatch(text: str, confirmed: bool = False) -> str:
             "last transcript, time, or record this call. No action was taken.")
 
 
-def _run_command(text: str, confirmed: bool = False) -> str:
+def _run_command(text: str, confirmed: bool = False, source: str = "phone") -> str:
     """Route speech through command_hook while capturing its spoken reply.
 
     core.say_lang is patched only for the duration of this call, then restored
     even when the hook raises.  The captured English line is what Twilio says.
+    ``source`` is deliberately non-local so critical local-only actions such as
+    PC shutdown cannot be triggered from a phone or LAN caller.
     """
     text = str(text or "").strip()
     if not text:
@@ -279,25 +281,29 @@ def _run_command(text: str, confirmed: bool = False) -> str:
     if _PHONE_DENY_RE.search(text) and "confirm" not in text.lower():
         return "That kind of command is not available over the phone line. No action was taken."
     captured: list[str] = []
-    with _SPEAK_LOCK:
-        original = core.say_lang
+    source_token = core.set_command_source(source)
+    try:
+        with _SPEAK_LOCK:
+            original = core.say_lang
 
-        def capture(*args, **kwargs):
-            parts = list(args) + [kwargs.get(k, "") for k in ("en", "roman", "urdu")]
-            line = next((str(p) for p in parts if p), "")
-            if line:
-                captured.append(line)
+            def capture(*args, **kwargs):
+                parts = list(args) + [kwargs.get(k, "") for k in ("en", "roman", "urdu")]
+                line = next((str(p) for p in parts if p), "")
+                if line:
+                    captured.append(line)
 
-        core.say_lang = capture
-        try:
-            import jarvis_core
-            handled = bool(jarvis_core.command_hook(text, core.G))
-            if not handled:
-                captured.append(_safe_dispatch(text, confirmed=confirmed))
-        except Exception as exc:
-            captured.append("Command failed: " + core.truncate(str(exc), 200))
-        finally:
-            core.say_lang = original
+            core.say_lang = capture
+            try:
+                import jarvis_core
+                handled = bool(jarvis_core.command_hook(text, core.G))
+                if not handled:
+                    captured.append(_safe_dispatch(text, confirmed=confirmed))
+            except Exception as exc:
+                captured.append("Command failed: " + core.truncate(str(exc), 200))
+            finally:
+                core.say_lang = original
+    finally:
+        core.reset_command_source(source_token)
     reply = " ".join(x.strip() for x in captured if x and x.strip())
     return reply or "Command received, but no spoken reply was produced. No further action is claimed."
 

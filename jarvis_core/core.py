@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import concurrent.futures
 import base64
+import contextvars
 import html
 import json
 import os
@@ -52,6 +53,27 @@ G: dict = {}
 _STATE_LOCK = threading.RLock()
 _AUDIT_LOCK = threading.Lock()
 _LLM_LOCK = threading.Lock()
+
+# Where the current command came from.  Local voice/HUD/typed input is
+# "local"; phone, Asterisk and Device Link must set a different value so
+# critical local-only actions can refuse them.
+COMMAND_SOURCE: contextvars.ContextVar[str] = contextvars.ContextVar(
+    "jarvis_command_source", default="local")
+
+
+def command_source() -> str:
+    return COMMAND_SOURCE.get()
+
+
+def set_command_source(source: str):
+    return COMMAND_SOURCE.set((source or "local").strip().lower() or "local")
+
+
+def reset_command_source(token) -> None:
+    try:
+        COMMAND_SOURCE.reset(token)
+    except Exception:
+        pass
 
 CONFIG_DEFAULTS = {
     "safe_mode": True,
@@ -600,7 +622,9 @@ _DANGEROUS_PS = [
     r"stop-process.*\b(lsass|csrss|winlogon|services)\b", r"set-mppreference.*disable",
     r"netsh\s+advfirewall\s+set\s+.*\boff\b", r"schtasks.*\/delete", r"wmic.*delete",
     r"clear-recyclebin", r"remove-item.*-force.*\\windows",
-    r"remove-item.*-recurse.*\\users\b", r"shutdown\s+/[rs]",
+    r"remove-item.*-recurse.*\\users\b", r"\bshutdown(?:\.exe)?\s+[-/][rs]\b",
+    r"\bstop-computer\b", r"\brestart-computer\b",
+    r"rundll32.*exitwindowsex", r"\blogoff\b",
 ]
 
 

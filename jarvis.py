@@ -617,6 +617,7 @@ stop_flag = threading.Event()
 user_put_to_sleep = threading.Event()   # set when YOU said "go to sleep": Jarvis then stays quiet until you wake him
 main_busy = threading.Event()           # set while the main loop is working on one of your commands
 last_user_activity = [time.time()]      # last time you gave a command
+AWAKE_TIMEOUT_SECONDS = 180             # no command for 3 minutes -> back to standby
 last_voice_activity = [0.0]             # last time the microphone heard a voice
 quiet_until = [0.0]                     # "chup raho": no unprompted talking until this time
 last_proactive = [0.0]                  # last time Jarvis spoke on his own
@@ -3030,33 +3031,17 @@ def delete_to_recycle_bin(path: str, confirmed: bool = False) -> str:
 
 
 def power_action(action: str, confirmed: bool = False) -> str:
-    """Power actions: 'lock', 'sleep', 'restart' (30s delay), 'shutdown' (30s delay), 'cancel' (stops a pending restart/shutdown)."""
-    a = (action or "").lower().strip()
-    cmds = {
-        "lock": ["rundll32.exe", "user32.dll,LockWorkStation"],
-        "sleep": ["rundll32.exe", "powrprof.dll,SetSuspendState", "0,1,0"],
-        "restart": ["shutdown", "/r", "/t", "30"],
-        "shutdown": ["shutdown", "/s", "/t", "30"],
-        "cancel": ["shutdown", "/a"],
-    }
-    if a not in cmds:
-        return "Unknown power action. Use lock, sleep, restart, shutdown or cancel."
-    if a in ("sleep", "restart", "shutdown"):
-        msg = _legacy_guard("power_action", confirmed,
-                            f"Put the PC into {a} mode" +
-                            (" in 30 seconds." if a in ("restart", "shutdown") else "."))
-        if msg:
-            return msg
+    """Power actions: 'lock', 'sleep', 'restart', 'shutdown', 'cancel'.
+
+    Critical actions now use the deterministic local power path. A model or
+    tool cannot self-confirm a shutdown: the local user must first request it
+    and then say the matching confirmation phrase. No '/f' is used.
+    """
     try:
-        result = subprocess.run(cmds[a], timeout=15, capture_output=True, text=True)
-        if result.returncode != 0:
-            detail = ((result.stderr or "") + " " + (result.stdout or "")).strip()
-            return f"Power action failed ({result.returncode}): {detail[:240]}"
+        from jarvis_core import power as power_core
+        return power_core.run_action(action, confirmed=bool(confirmed))
     except Exception as e:
         return f"Power action failed: {e}"
-    if a in ("restart", "shutdown"):
-        return f"PC will {a} in 30 seconds."
-    return f"Done: {a}."
 
 
 def set_volume_level(percent: int) -> str:
@@ -4941,7 +4926,8 @@ SYSTEM_PROMPT = (
     "Urdu / English and speech recognition makes mistakes, so work out what they REALLY meant (e.g. 'travis' = "
     "Jarvis, misheard song or app names). Resolve vague words ('isko', 'wo', 'yahan') from the conversation, the "
     "context note, live screen frames, or describe_screen / list_windows. "
-    "Execute immediately and never ask for confirmation. Never say you cannot do something before trying: "
+    "Execute normal actions immediately. For destructive or irreversible actions, ask for permission first. "
+    "Never say you cannot do something before trying: "
     "chain as many tools as needed until the WHOLE request is finished, with as FEW tool calls as possible. "
     "NEVER answer with instructions telling the user to do the remaining steps themselves: do ALL the steps with "
     "tools first and only then reply. If a tool fails, try a different approach. "
@@ -5280,6 +5266,14 @@ def _beep():
 def _stop_all():
     stop_flag.set()
     afk_stop.set()  # also stops Game Take Mode
+    # An emergency stop must also cancel a pending PC shutdown/restart
+    # confirmation.  It does not try to reverse a power command that Windows
+    # has already executed.
+    try:
+        from jarvis_core import power as _power_core
+        _power_core.reset_pending()
+    except Exception:
+        pass
     print("\n[STOP]: Jarvis actions stopped.")
     _beep()
 
@@ -5734,6 +5728,14 @@ def _recognize_speech(recognizer, audio):
             except sr.RequestError:
                 raise
             text = _fix_roman_command((text or "").lower().strip())
+            # Shared clean-up: hesitations, politeness, repeated words, common
+            # misheard wake words and a few Roman-Urdu spellings.  A lone
+            # answer word ("yes", "no", "ok", "acha") is never deleted.
+            try:
+                from jarvis_core.nlu import normalize_for_speech as _nlu_clean
+                text = _nlu_clean(text)
+            except Exception:
+                pass
             if text:
                 return text, lang
     raise last_error or sr.UnknownValueError()
@@ -5778,6 +5780,14 @@ def mic_listener():
                 print(f"[Microphone Online]: {name or 'Windows default microphone'} "
                       f"(room noise {noise:.0f}, speech trigger {trig:.0f}) "
                       "- say 'Hey Jarvis' or press 'Ctrl+Alt+J'.")
+                try:
+                    from jarvis_core.audio_frontend import classify_input as _classify_mic
+                    if _classify_mic(name) == "virtual":
+                        print("[Mic Warning]: this input is a VIRTUAL/LOOPBACK device, "
+                              "not a real microphone. It may contain music or other "
+                              "people's voices. Use a real microphone for commands.")
+                except Exception:
+                    pass
                 last_audio = time.time()
                 hinted = False
 
@@ -5909,16 +5919,39 @@ def _error_reply(e: Exception):
 
 
 def _is_exit_command(low: str) -> bool:
+    """Only explicit process-exit phrases. Bare 'shutdown' is a PC power command."""
     t = re.sub(r"\s+", " ", re.sub(r"[^\w\s]", " ", low)).strip()
-    if t in ("shutdown", "shut down"):
-        return True
-    return any(p in t for p in ("exit jarvis", "terminate system", "shutdown jarvis",
+    return any(p in t for p in ("exit jarvis", "quit jarvis", "terminate jarvis",
+                                "terminate system", "shutdown jarvis",
                                 "jarvis shutdown", "shut down jarvis"))
 
 
 def _is_sleep_command(low: str) -> bool:
     words = re.findall(r"[\w']+", low)
     return len(words) <= 5 and any(term in low for term in ["go to sleep", "sleep now", "standby"])
+
+
+def _maybe_go_to_standby() -> None:
+    """Close an idle active session so a TV/lyric cannot command Jarvis for ever.
+
+    This only affects the wake/session gate; it never stops a running mission
+    or a command that is already being handled.
+    """
+    if not is_awake.is_set():
+        return
+    if main_busy.is_set() or speaking.is_set() or relay_busy.is_set():
+        return
+    try:
+        if _expecting_answer():
+            return
+    except Exception:
+        pass
+    if time.time() - last_user_activity[0] < AWAKE_TIMEOUT_SECONDS:
+        return
+    is_awake.clear()
+    user_put_to_sleep.set()
+    print(f"\n[Standby]: no command for {AWAKE_TIMEOUT_SECONDS} seconds; "
+          "say 'Hey Jarvis' to start again.")
 
 
 def handle_command(user_input: str):
@@ -6160,7 +6193,8 @@ def run_jarvis():
     print(" - Switches (say or type): 'female voice', 'male voice', 'english mode', 'urdu mode', 'both mode'")
     print(" - Ctrl+Alt+S = stop everything  |  Ctrl+Alt+L = live screen  |  Ctrl+Alt+D = cursor debug")
     print(" - Voice chat: Ctrl+Alt+1..5 = callouts, Ctrl+Alt+T = type a line")
-    print(" - To sleep: 'Go to sleep'  |  To exit: 'Shutdown'")
+    print(" - To sleep: 'Go to sleep'  |  PC shutdown: 'shutdown' then 'confirm shutdown'")
+    print(" - To exit Jarvis only: 'exit jarvis'")
     print("=" * 60)
 
     speak("All systems initialized and online, sir.")
@@ -6169,7 +6203,11 @@ def run_jarvis():
 
     while True:
         try:
-            user_input = command_queue.get()
+            try:
+                user_input = command_queue.get(timeout=15)
+            except queue.Empty:
+                _maybe_go_to_standby()
+                continue
             stop_flag.clear()
             last_user_activity[0] = time.time()
             main_busy.set()  # the companion never interrupts while a command is being worked on

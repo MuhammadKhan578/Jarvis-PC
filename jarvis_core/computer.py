@@ -1191,15 +1191,15 @@ def system_operation(action: str = "info", value: str = "", confirmed: bool = Fa
             v = a
         action_word = v.lower().strip() or "lock"
         if action_word in ("sleep", "restart", "shutdown"):
-            detail = (f"The PC will {action_word} in 30 seconds."
-                      if action_word in ("restart", "shutdown") else "The PC will go to sleep.")
+            detail = (f"Put the PC into {action_word} mode."
+                      if action_word != "sleep" else "Put the PC to sleep.")
             msg = core.guard("system_operation:power", confirmed, detail)
             if msg:
                 return msg
         fn = core.G.get("power_action")
         if fn:
             try:
-                return fn(action_word, confirmed=True)
+                return fn(action_word, confirmed=confirmed)
             except TypeError:
                 return fn(action_word)
         return f"Unknown power action '{action_word}'."

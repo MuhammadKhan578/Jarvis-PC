@@ -22,7 +22,7 @@ import typing
 
 from . import (agent, asterisk_line, brain, calendar_tools, core, diagnostics, device_link,
                dictation, documents, games, hud, integrations, mail, mcp, media_tools,
-               memory, persona, phone_line, privacy, research, resume, showcase,
+               memory, persona, phone_line, power, privacy, research, resume, showcase,
                tools, voice, workspace)
 
 __version__ = "3.3"
@@ -764,6 +764,15 @@ def command_hook(user_input: str, g: dict | None = None) -> bool:
     words = _word_set(low)
     if not low:
         return False
+
+    # PC power is a local, deterministic fast path.  It must never wait for
+    # Gemini and it must never turn bare "shutdown" into a process exit.
+    try:
+        if power.command_hook(user_input, g):
+            _cancel_legacy_question(g)
+            return True
+    except Exception as e:
+        core.log(f"power command hook failed: {e}")
 
     # The user has moved to email: cancel any old temp-cleanup / kill / search
     # question so its yes/no handler can never steal this command.
