@@ -99,11 +99,13 @@ Partial.
 
 ## Phase 5 - encrypted remote access
 
-Not started.
+Partial, still not encrypted.
 
 - Device Link still uses plain HTTP on `0.0.0.0:8766` over the LAN.
 - Tokens are DPAPI-protected at rest but transport is not encrypted.
-- No TLS pinning, replay protection or rate limiting yet.
+- Added a per-client attempt limiter for wrong pairing codes and wrong tokens
+  (`jarvis_core/rate_limit.py`). It slows guessing; it is not encryption.
+- No TLS pinning yet. Do not expose port 8766 to the internet.
 
 ## Phase 6 - Level 3 completion
 

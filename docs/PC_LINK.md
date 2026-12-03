@@ -100,6 +100,12 @@ blocked without confirmation, exactly as on the PC.
   `jarvis_data/device_link/` folder; only the protected form is on disk.
 - **One-time code:** codes expire after 10 minutes, allow 5 wrong attempts, and
   generating a new code invalidates the old token. Pair again if you lose it.
+- **Per-client throttle:** repeated wrong pairing codes or wrong tokens from one
+  client trigger a temporary block (8 failures in 5 minutes for pairing, 8 in
+  1 minute for tokens). This is a brake, not a substitute for a strong token.
+- **Not encrypted on the wire:** Device Link is plain HTTP on the LAN. Use a
+  trusted private Wi-Fi/hotspot and never expose port 8766 to the internet.
+  TLS is not implemented in this release.
 - **No auto-save:** every upload waits for an explicit destination; there is no
   default final folder and no claim of success before verification.
 - **No phone number / no Twilio:** this channel is not telephony. Phone calls

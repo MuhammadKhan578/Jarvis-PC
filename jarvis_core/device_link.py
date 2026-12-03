@@ -25,7 +25,7 @@ import time
 import urllib.parse
 from datetime import datetime
 
-from . import core, phone_line
+from . import core, phone_line, rate_limit
 
 DEFAULT_HOST = "0.0.0.0"          # LAN binding, not just localhost
 DEFAULT_PORT = 8766
@@ -36,6 +36,12 @@ PAIR_CODE_TTL = 600                       # 10 minutes
 MAX_PAIR_ATTEMPTS = 5
 TOKEN_HEADER = "X-Jarvis-Token"
 _READ_CHUNK = 64 * 1024
+
+# Per-client network throttles.  Pairing already has a global attempt cap; this
+# also slows down one noisy client and protects the token endpoints from
+# unlimited guessing.
+_AUTH_LIMIT = rate_limit.AttemptLimiter(max_failures=8, window=60, block=120)
+_PAIR_LIMIT = rate_limit.AttemptLimiter(max_failures=8, window=300, block=300)
 
 _SERVER = None
 _SERVER_LOCK = threading.RLock()
@@ -566,6 +572,21 @@ class DeviceLinkHandler(http.server.BaseHTTPRequestHandler):
             return {}
         return data if isinstance(data, dict) else {}
 
+    def _client(self) -> str:
+        try:
+            return str(self.client_address[0])
+        except Exception:
+            return "unknown"
+
+    def _throttled(self, limiter, client: str) -> bool:
+        wait = limiter.blocked_for(client)
+        if not wait:
+            return False
+        self._send_json({"ok": False, "message":
+                         f"Too many failed attempts. Try again in {int(wait) + 1} seconds."},
+                        429)
+        return True
+
     def do_GET(self):
         self._route(False)
 
@@ -577,6 +598,7 @@ class DeviceLinkHandler(http.server.BaseHTTPRequestHandler):
         path = parts.path.rstrip("/") or "/"
         query = {k: v[0] for k, v in urllib.parse.parse_qs(
             parts.query, keep_blank_values=True).items()}
+        client = self._client()
 
         if path == "/link/status":
             self._send_json(status_info())
@@ -588,18 +610,28 @@ class DeviceLinkHandler(http.server.BaseHTTPRequestHandler):
             return
 
         if path == "/link/pair":
+            if self._throttled(_PAIR_LIMIT, client):
+                return
             body = self._read_json() if is_post else {}
             code = str(body.get("code") or query.get("code") or "")
             result = pair_with_code(code)
+            if result.get("ok"):
+                _PAIR_LIMIT.success(client)
+            else:
+                _PAIR_LIMIT.fail(client)
             self._send_json(result, 200 if result.get("ok") else 401)
             return
 
         if path == "/link/upload":
             if not is_post:
                 self._send_json({"ok": False, "message": "Upload requires POST."}, 405)
+            elif self._throttled(_AUTH_LIMIT, client):
+                return
             elif not token_ok(self.headers.get(TOKEN_HEADER, "")):
+                _AUTH_LIMIT.fail(client)
                 self._send_json({"ok": False, "message": "Missing or invalid X-Jarvis-Token. Pair first."}, 401)
             else:
+                _AUTH_LIMIT.success(client)
                 result, code = upload_from_request(self.rfile, self.headers)
                 self._send_json(result, code)
             return
@@ -608,10 +640,14 @@ class DeviceLinkHandler(http.server.BaseHTTPRequestHandler):
             if not is_post:
                 self._send_json({"ok": False, "message": "This endpoint requires POST."}, 405)
                 return
+            if self._throttled(_AUTH_LIMIT, client):
+                return
             body = self._read_json()
             if not _authorized(self.headers, body):
+                _AUTH_LIMIT.fail(client)
                 self._send_json({"ok": False, "message": "Missing or invalid X-Jarvis-Token. Pair first."}, 401)
                 return
+            _AUTH_LIMIT.success(client)
             if path == "/link/save":
                 file_id = str(body.get("id", "") or body.get("file_id", "") or "")
                 destination = str(body.get("destination", "") or "")
