@@ -22,8 +22,8 @@ import typing
 
 from . import (agent, asterisk_line, brain, calendar_tools, core, diagnostics, device_link,
                dictation, documents, games, hud, integrations, mail, mcp, media_tools,
-               memory, persona, phone_line, power, privacy, research, resume, robotics,
-               sensors, showcase, tools, voice, workspace)
+               memory, permissions, persona, phone_line, power, privacy, research, resume,
+               robotics, sensors, showcase, tools, voice, workspace)
 
 __version__ = "3.3"
 
@@ -764,6 +764,22 @@ def command_hook(user_input: str, g: dict | None = None) -> bool:
     words = _word_set(low)
     if not low:
         return False
+
+    # One-time local approval for a critical action.  A six-character code is
+    # required, so "approve the email" is never mistaken for an approval.
+    try:
+        approval = re.match(
+            r"^(?:approve|approval|confirm(?:\s+code)?)\s+([a-f0-9]{6})$", low)
+        if approval:
+            text = permissions.approve(approval.group(1))
+            core.say_lang(text, text, text)
+            return True
+        if low in ("permission status", "critical approval status", "approval status"):
+            text = permissions.operation("status")
+            core.say_lang(text, text, text)
+            return True
+    except Exception as e:
+        core.log(f"critical approval hook failed: {e}")
 
     # PC power is a local, deterministic fast path.  It must never wait for
     # Gemini and it must never turn bare "shutdown" into a process exit.

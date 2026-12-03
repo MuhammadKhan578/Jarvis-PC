@@ -9,8 +9,8 @@ import os
 import time
 
 from . import (asterisk_line, calendar_tools, core, device_link, dictation, games, mcp,
-               media_tools, news, persona, phone_line, privacy, robotics, sensors,
-               showcase, smarthome, workspace)
+               media_tools, news, permissions, persona, phone_line, privacy, robotics,
+               sensors, showcase, smarthome, workspace)
 from .agent import mission_operation, schedule_operation, skill_operation
 from .brain import brain_operation
 from .browser import browser_operation
@@ -236,6 +236,7 @@ TOOL_FUNCTIONS = [
     games.game_operation,
     hud_operation,
     config_operation,
+    permissions.permission_operation,
     ultimate_status,
     audit_operation,
     smarthome.smart_home,

@@ -578,6 +578,15 @@ def audit(tool: str, args="", result="", risk: str = "normal"):
 
 def guard(tool: str, confirmed: bool, detail: str) -> str | None:
     """Return a confirmation message when a destructive action is not confirmed."""
+    # One central rule set for critical actions: a remote caller can never
+    # approve one, and strict mode needs a local one-time code.
+    try:
+        from . import permissions
+        blocked = permissions.check_guard(tool, bool(confirmed), detail)
+        if blocked:
+            return blocked
+    except Exception as e:
+        log(f"critical permission check failed: {e}")
     if confirmed or not safe_mode():
         return None
     audit(tool, detail, "blocked: confirmation required", risk="high")

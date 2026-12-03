@@ -4923,8 +4923,9 @@ SYSTEM_PROMPT = (
     "HOW TO THINK: every user message starts with a [CONTEXT ...] note (date/time, active window, mouse "
     "cursor position, reply language mode, saved memory about the user, and sometimes a question you asked the "
     "user a moment ago). Use it. The user speaks Roman Urdu / "
-    "Urdu / English and speech recognition makes mistakes, so work out what they REALLY meant (e.g. 'travis' = "
-    "Jarvis, misheard song or app names). Resolve vague words ('isko', 'wo', 'yahan') from the conversation, the "
+    "Urdu / English and speech recognition makes mistakes, so work out what they REALLY meant (e.g. "
+    "misheard song or app names). A real name such as 'Travis' is not Jarvis. Resolve vague words "
+    "('isko', 'wo', 'yahan') from the conversation, the "
     "context note, live screen frames, or describe_screen / list_windows. "
     "Execute normal actions immediately. For destructive or irreversible actions, ask for permission first. "
     "Never say you cannot do something before trying: "
@@ -5314,28 +5315,26 @@ def shortcut_listener():
         print(f"[Hotkeys]: stopped ({e})")
 
 
-WAKE_WORDS = {"jarvis", "jarvas", "jervis", "jarvish", "jarwis", "harvis", "garvis",
-              "travis", "charvis", "jarves", "jarvi", "jervas", "gharvis", "jarviss"}
-
-
 def _find_wake(text: str):
-    """Returns the wake word as it was heard (one word, or two words like 'jar vis'), or None."""
-    words = re.findall(r"[a-z]+", text)
-    for w in words:
-        if w in WAKE_WORDS or (len(w) >= 5 and difflib.SequenceMatcher(None, w, "jarvis").ratio() >= 0.72):
-            return w
-    for a, b in zip(words, words[1:]):
-        j = a + b
-        if j in WAKE_WORDS or (len(j) >= 5 and difflib.SequenceMatcher(None, j, "jarvis").ratio() >= 0.8):
-            return a + " " + b
-    return None
+    """Wake detection lives in jarvis_core.nlu so voice and tests share it.
+
+    "Travis" is a real name and is never treated as a wake word on its own;
+    only "hey travis" / "hi travis" is accepted, because that is how English
+    STT often hears "hey jarvis".
+    """
+    try:
+        from jarvis_core.nlu import find_wake
+        return find_wake(text)
+    except Exception:
+        return None
 
 
 def _strip_wake(text: str, hit: str) -> str:
-    pat = r"\b" + r"\s+".join(re.escape(p) for p in hit.split()) + r"\b"
-    t = re.sub(pat, " ", text, count=1).strip()
-    t = re.sub(r"^(hey|hi|ok|okay)\b", "", t).strip()
-    return re.sub(r"\s+", " ", t)
+    try:
+        from jarvis_core.nlu import strip_wake
+        return strip_wake(text, hit)
+    except Exception:
+        return text
 
 
 # ---------- typed / spoken switches ----------
@@ -5643,8 +5642,9 @@ def _stt_languages() -> list:
 
 
 _ROMAN_FIXES = {
-    # wake word
-    "javis": "jarvis", "jarvish": "jarvis", "garvis": "jarvis", "travis": "jarvis",
+    # wake word.  "travis" is deliberately absent: it is a real name and must
+    # stay "travis" ("play Travis Scott"), never become "jarvis".
+    "javis": "jarvis", "jarvish": "jarvis", "garvis": "jarvis",
     "jarv": "jarvis", "jervis": "jarvis", "jarwis": "jarvis", "jaadui": "jarvis",
     # browsers / apps
     "brav": "brave", "brev": "brave", "breve": "brave", "bray": "brave",
@@ -5696,6 +5696,48 @@ def _fix_roman_command(text: str) -> str:
         else:
             fixed.append(_ROMAN_FIXES.get(key, w))
     return " ".join(fixed)
+
+
+def _speech_confidence(text: str, info: dict | None = None) -> float:
+    """Estimate whether a clip was clean enough for a critical one-turn action.
+
+    This is NOT a Google ASR confidence score: the free Web Speech endpoint in
+    speech_recognition does not return one.  It is an honest local heuristic
+    based on peak level, voiced time and the number of words heard.  Quick
+    shutdown requires it to be high and still falls back to two-turn
+    confirmation on any doubt.
+    """
+    words = len(re.findall(r"[A-Za-z0-9]+", text or ""))
+    if words < 2:
+        return 0.0
+    info = info or {}
+    peak = float(info.get("peak") or 0.0)
+    voiced = float(info.get("voiced") or 0.0)
+    score = 0.55
+    if peak >= 240:
+        score += 0.20
+    elif peak >= 140:
+        score += 0.10
+    if voiced >= 0.80:
+        score += 0.15
+    elif voiced >= 0.45:
+        score += 0.08
+    if words >= 3:
+        score += 0.08
+    if words >= 5:
+        score += 0.04
+    return round(min(score, 0.95), 2)
+
+
+def _mark_utterance(confidence, owner_verified, authenticated):
+    """Attach local provenance to the next queued command (quick shutdown)."""
+    try:
+        from jarvis_core.power import set_utterance_context
+        set_utterance_context(confidence=confidence,
+                              owner_verified=owner_verified,
+                              authenticated=authenticated)
+    except Exception:
+        pass
 
 
 def _recognize_speech(recognizer, audio):
@@ -5804,6 +5846,20 @@ def mic_listener():
                     last_audio = time.time()
                     last_voice_activity[0] = time.time()  # the companion knows you are around and talking
                     hinted = False
+                    # Optional single-speaker lock runs BEFORE any cloud
+                    # request.  Verification uses the raw local clip (before
+                    # boost); a rejected speaker's audio is never uploaded.
+                    voice_ok = True
+                    if voice_id is not None and voice_id.enabled:
+                        try:
+                            voice_ok = voice_id.verify(audio.frame_data, audio.sample_rate)
+                        except Exception:
+                            voice_ok = False
+                        if not voice_ok:
+                            _mic_note("voice", "Awaaz match nahi hui. Voice lock on hai —"
+                                               " sirf enrolled awaaz se command chalegi.", every=8.0)
+                            continue
+
                     boosted, gain = _boost_audio(audio)
                     if gain > 1.5:
                         _mic_note("boost", f"quiet microphone: your voice was amplified {gain:.0f}x "
@@ -5827,18 +5883,8 @@ def mic_listener():
                     except Exception as e:
                         print(f"[Mic Error]: {e}")
                         continue
-                    # Optional single-speaker lock. Verification uses the raw
-                    # microphone clip (before boost) and never sends audio away.
-                    if voice_id is not None and voice_id.enabled:
-                        try:
-                            voice_ok = voice_id.verify(audio.frame_data, audio.sample_rate)
-                        except Exception:
-                            voice_ok = False
-                        if not voice_ok:
-                            _mic_note("voice", "Awaaz match nahi hui. Voice lock on hai —"
-                                               " sirf enrolled awaaz se command chalegi.", every=8.0)
-                            continue
 
+                    confidence = _speech_confidence(text, info)
                     print(f"[Heard]: {text}")
 
                     hit = _find_wake(text)
@@ -5847,15 +5893,19 @@ def mic_listener():
                             rest = _strip_wake(text, hit)
                             wake_up(silent=bool(rest))
                             if rest:
+                                _mark_utterance(confidence, voice_ok, True)
                                 command_queue.put(rest)
                         elif _expecting_answer() and not user_put_to_sleep.is_set():
-                            command_queue.put(text)  # Jarvis asked you something: no 'Hey Jarvis' needed
+                            # Jarvis asked you something: no 'Hey Jarvis' needed
+                            _mark_utterance(confidence, voice_ok, True)
+                            command_queue.put(text)
                         else:
                             _mic_note("asleep", "I heard you, but I am asleep. Say 'Hey Jarvis' first, "
                                                 "or press Ctrl+Alt+J, then speak your command.", every=10.0)
                     else:
                         rest = _strip_wake(text, hit) if hit else text
                         if rest:
+                            _mark_utterance(confidence, voice_ok, True)
                             command_queue.put(rest)
 
         except Exception as e:
@@ -5890,6 +5940,9 @@ def keyboard_input_worker():
                 if not is_awake.is_set():
                     is_awake.set()
                 user_put_to_sleep.clear()
+                # Typed input comes from the person at this PC: authenticated,
+                # confidence 1.0.  It still needs quick mode to be enabled.
+                _mark_utterance(1.0, True, True)
                 command_queue.put(line)
         except (EOFError, KeyboardInterrupt):
             break

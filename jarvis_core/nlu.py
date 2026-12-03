@@ -17,6 +17,7 @@ The functions are deliberately conservative:
 """
 from __future__ import annotations
 
+import difflib
 import re
 from dataclasses import asdict, dataclass
 
@@ -225,6 +226,51 @@ _ANSWER_WORDS = {
     "acha", "achha", "accha", "haan", "han", "nahi", "na", "stop",
     "cancel", "ruko", "chup",
 }
+
+
+# ---------------------------------------------------------------------------
+# Wake word
+# ---------------------------------------------------------------------------
+WAKE_WORDS = {
+    "jarvis", "jarvas", "jervis", "jarvish", "jarwis", "harvis", "garvis",
+    "charvis", "jarves", "jarvi", "jervas", "gharvis", "jarviss",
+}
+
+# "Travis" is a real name and a real artist.  It is accepted only as
+# "hey travis" / "hi travis" (a common misheard "hey jarvis"), never as a
+# standalone wake word.  It is also never rewritten in the transcript.
+_AMBIGUOUS_NAMES = {"travis"}
+_WAKE_PREFIXES = {"hey", "hi", "ok", "okay", "yo", "hello"}
+
+
+def find_wake(text: str):
+    """Return the wake word heard (one token or two like 'jar vis'), else None."""
+    words = re.findall(r"[a-z]+", (text or "").lower())
+    for i, w in enumerate(words):
+        if w in _AMBIGUOUS_NAMES:
+            if i and words[i - 1] in _WAKE_PREFIXES:
+                return w
+            continue
+        if w in WAKE_WORDS or (
+                len(w) >= 5 and difflib.SequenceMatcher(None, w, "jarvis").ratio() >= 0.72):
+            return w
+    for a, b in zip(words, words[1:]):
+        joined = a + b
+        if joined in _AMBIGUOUS_NAMES:
+            continue
+        if joined in WAKE_WORDS or (
+                len(joined) >= 5
+                and difflib.SequenceMatcher(None, joined, "jarvis").ratio() >= 0.8):
+            return a + " " + b
+    return None
+
+
+def strip_wake(text: str, hit: str) -> str:
+    """Remove one wake-word hit and any greeting left in front of it."""
+    pat = r"\b" + r"\s+".join(re.escape(p) for p in str(hit).split()) + r"\b"
+    t = re.sub(pat, " ", text or "", count=1).strip()
+    t = re.sub(r"^(?:hey|hi|ok|okay|hello)\b", "", t, flags=re.I).strip()
+    return re.sub(r"\s+", " ", t)
 
 
 def normalize_for_speech(text: str) -> str:

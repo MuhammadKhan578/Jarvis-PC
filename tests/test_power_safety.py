@@ -183,6 +183,30 @@ class PowerSafetyTests(unittest.TestCase):
             self.assertTrue(power.command_hook(text), text)
             self.assertEqual(power.pending_action(), "shutdown", text)
 
+    def test_natural_shutdown_phrasings_from_the_audit(self):
+        # Regression for AUDIT v2.4.7 issue 01: adverbs/possessives used to
+        # stop the local matcher, so these went to Gemini instead.
+        for text in ("PC shutdown karo immediately",
+                     "mera computer abhi band kar do",
+                     "computer ko band kar do",
+                     "JARVIS, PC shutdown karo immediately",
+                     "shut down my PC right now",
+                     "yar computer ko foran band kar do",
+                     "please shut down the pc right away"):
+            power.reset_pending()
+            self.assertTrue(power.command_hook(text), text)
+            self.assertEqual(power.pending_action(), "shutdown", text)
+
+    def test_wake_word_in_front_does_not_block_power(self):
+        self.assertTrue(power.command_hook("Jarvis, shut down the PC"))
+        self.assertEqual(power.pending_action(), "shutdown")
+
+    def test_shutdown_jarvis_stays_a_process_exit(self):
+        power.reset_pending()
+        self.assertFalse(power.command_hook("shutdown jarvis"))
+        self.assertFalse(power.command_hook("exit jarvis"))
+        self.assertEqual(power.pending_action(), "")
+
     def test_sleep_requires_a_pc_target(self):
         self.assertFalse(power.command_hook("sleep"))
         self.assertFalse(power.command_hook("go to sleep"))
@@ -245,6 +269,138 @@ class PowerSafetyTests(unittest.TestCase):
                         "rundll32.exe user32.dll,ExitWindowsEx",
                         "logoff"):
             self.assertTrue(core.powershell_is_dangerous(command), command)
+
+
+class QuickShutdownTests(unittest.TestCase):
+    """Quick shutdown is an explicit local opt-in with a safe fallback."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="jarvis-quick-")
+        self.old_audit = core.AUDIT_FILE
+        self.old_config = core.CONFIG_FILE
+        core.AUDIT_FILE = str(Path(self.tmp.name) / "audit.jsonl")
+        core.CONFIG_FILE = str(Path(self.tmp.name) / "config.json")
+        self.old_safe = core._SAFETY.get("safe_mode", True)
+        self.said = []
+        self.say_patch = mock.patch.object(
+            power, "_say", side_effect=lambda *a, **k: self.said.append(a))
+        self.say_patch.start()
+        self.runs = []
+
+        def fake_run(argv, **kwargs):
+            self.runs.append(list(argv))
+            return _Result(0, "", "")
+
+        self.run_patch = mock.patch.object(power.subprocess, "run", side_effect=fake_run)
+        self.run_patch.start()
+        power.reset_pending()
+        power.clear_utterance_context()
+        power.set_quick_shutdown(False)
+
+    def tearDown(self):
+        self.run_patch.stop()
+        self.say_patch.stop()
+        power.reset_pending()
+        power.clear_utterance_context()
+        core.AUDIT_FILE = self.old_audit
+        core.CONFIG_FILE = self.old_config
+        core._SAFETY["safe_mode"] = self.old_safe
+        self.tmp.cleanup()
+
+    def _enable(self):
+        power.set_quick_shutdown(True)
+        self.assertTrue(power.quick_shutdown_enabled())
+
+    def test_off_by_default_keeps_two_turn_confirmation(self):
+        self.assertFalse(power.quick_shutdown_enabled())
+        self.assertTrue(power.command_hook(
+            "pc shutdown karo immediately", confidence=0.99,
+            owner_verified=True, authenticated=True))
+        self.assertEqual(self.runs, [])
+        self.assertEqual(power.pending_action(), "shutdown")
+
+    def test_enabled_verified_owner_high_confidence_shuts_down_once(self):
+        self._enable()
+        self.assertTrue(power.command_hook(
+            "PC shutdown karo immediately", confidence=0.99,
+            owner_verified=True, authenticated=True))
+        self.assertEqual(self.runs, [["shutdown.exe", "/s", "/t", "0"]])
+        self.assertEqual(power.pending_action(), "")
+        # A second identical utterance would be a fresh command; tests do not
+        # run it here because they must never touch the real OS.
+        self.assertEqual(len(self.runs), 1)
+
+    def test_low_confidence_falls_back_to_confirmation(self):
+        self._enable()
+        self.assertTrue(power.command_hook(
+            "PC shutdown karo", confidence=0.60,
+            owner_verified=True, authenticated=True))
+        self.assertEqual(self.runs, [])
+        self.assertEqual(power.pending_action(), "shutdown")
+
+    def test_unverified_speaker_falls_back_to_confirmation(self):
+        self._enable()
+        self.assertTrue(power.command_hook(
+            "PC shutdown karo", confidence=0.99,
+            owner_verified=False, authenticated=True))
+        self.assertEqual(self.runs, [])
+        self.assertEqual(power.pending_action(), "shutdown")
+
+    def test_unauthenticated_session_falls_back(self):
+        self._enable()
+        self.assertTrue(power.command_hook(
+            "PC shutdown karo", confidence=0.99,
+            owner_verified=True, authenticated=False))
+        self.assertEqual(self.runs, [])
+        self.assertEqual(power.pending_action(), "shutdown")
+
+    def test_remote_caller_cannot_use_quick_shutdown(self):
+        self._enable()
+        token = core.set_command_source("device_link")
+        try:
+            self.assertTrue(power.command_hook(
+                "PC shutdown karo", confidence=0.99,
+                owner_verified=True, authenticated=True))
+        finally:
+            core.reset_command_source(token)
+        self.assertEqual(self.runs, [])
+        self.assertEqual(power.pending_action(), "")
+
+    def test_quick_mode_only_covers_shutdown_not_restart(self):
+        self._enable()
+        self.assertTrue(power.command_hook(
+            "restart the pc", confidence=0.99,
+            owner_verified=True, authenticated=True))
+        self.assertEqual(self.runs, [])
+        self.assertEqual(power.pending_action(), "restart")
+
+    def test_setting_phrases_are_local_only(self):
+        self.assertTrue(power.command_hook("quick shutdown on"))
+        self.assertTrue(power.quick_shutdown_enabled())
+        self.assertTrue(power.command_hook("quick shutdown status"))
+        self.assertTrue(power.command_hook("quick shutdown off"))
+        self.assertFalse(power.quick_shutdown_enabled())
+
+        self.assertTrue(power.command_hook("quick shutdown on"))
+        token = core.set_command_source("phone")
+        try:
+            self.assertTrue(power.command_hook("quick shutdown off"))
+        finally:
+            core.reset_command_source(token)
+        self.assertTrue(power.quick_shutdown_enabled(),
+                        "a remote caller must not disable quick mode either")
+
+    def test_utterance_context_is_single_use(self):
+        self._enable()
+        power.set_utterance_context(confidence=0.99, owner_verified=True,
+                                    authenticated=True)
+        self.assertTrue(power.command_hook("pc shutdown karo"))
+        self.assertEqual(len(self.runs), 1)
+        power.reset_pending()
+        # The context was consumed; the next bare utterance has no confidence.
+        self.assertTrue(power.command_hook("pc shutdown karo"))
+        self.assertEqual(self.runs, [["shutdown.exe", "/s", "/t", "0"]])
+        self.assertEqual(power.pending_action(), "shutdown")
 
 
 if __name__ == "__main__":

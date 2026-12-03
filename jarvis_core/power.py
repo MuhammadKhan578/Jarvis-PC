@@ -20,11 +20,19 @@ from __future__ import annotations
 
 import re
 import subprocess
+import threading
 import time
 
 from . import core
 
 PENDING_TTL = 30.0
+
+# Quick shutdown is off unless the local user explicitly enables it.  It is a
+# convenience for a verified owner in an authenticated session, never a way for
+# a model, a remote caller or a low-confidence transcript to power off the PC.
+QUICK_CONFIG_KEY = "quick_shutdown"
+QUICK_MIN_CONFIDENCE = 0.90
+QUICK_CONTEXT_TTL = 12.0
 
 COMMANDS = {
     "shutdown": ["shutdown.exe", "/s", "/t", "0"],
@@ -36,7 +44,20 @@ COMMANDS = {
 
 _PENDING: dict[str, dict] = {}
 
-_STRIP = re.compile(r"\b(?:please|plz|sir|yaar|yar|abhi|jaldi|zara)\b", re.I)
+# Per-utterance provenance set by jarvis.py just before a command is queued.
+# It lets quick shutdown require a verified owner and a confident transcript
+# without trusting anything the language model says.
+_CONTEXT: dict = {}
+_CONTEXT_LOCK = threading.Lock()
+
+_STRIP = re.compile(
+    r"\b(?:please|plz|sir|yaar|yar|abhi|jaldi|zara|immediately|instantly|"
+    r"right\s+away|right\s+now|asap|foran|turant|filhal|quickly|"
+    r"ab\s+hi)\b", re.I)
+# Possessives/articles in front of the target ("mera computer", "my pc").
+_LEADING_QUALIFIER = re.compile(r"^(?:(?:mera|meri|mere|my|the|this|yeh|ye)\s+)+", re.I)
+# A leading wake word is addressing Jarvis, not part of a power command.
+_LEADING_WAKE = re.compile(r"^(?:hey\s+|hi\s+|ok(?:ay)?\s+)?jarvis\b[\s,]*", re.I)
 
 # Reusable trailing words.  A command can have several of them ("shutdown pc
 # now"), so every pattern uses a repeatable group instead of a single optional
@@ -94,7 +115,10 @@ def _norm(text: str) -> str:
     # the same two-word form, while "shutdown" stays one word.
     t = (text or "").lower().replace("-", " ")
     t = re.sub(r"[^\w\s]", " ", t)
+    t = _LEADING_WAKE.sub(" ", t)
     t = _STRIP.sub(" ", t)
+    t = re.sub(r"\s+", " ", t).strip()
+    t = _LEADING_QUALIFIER.sub("", t)
     return re.sub(r"\s+", " ", t).strip()
 
 
@@ -108,9 +132,106 @@ def _say(en: str, roman: str = "", urdu: str = "") -> None:
             pass
 
 
+def _say_remote_blocked() -> None:
+    _say("Remote power commands are blocked. A local user must approve them.",
+         "Remote power command block hai. Local user ki approval zaroori hai.",
+         "ریموٹ پاور کمانڈ بلاک ہے۔ لوکل صارف کی منظوری ضروری ہے۔")
+
+
 def reset_pending() -> None:
     """Forget any pending request.  Used by tests and by an emergency stop."""
     _PENDING.clear()
+
+
+# ---------------------------------------------------------------------------
+# Quick shutdown mode (explicit local opt-in)
+# ---------------------------------------------------------------------------
+def quick_shutdown_enabled() -> bool:
+    try:
+        return bool(core.config_get(QUICK_CONFIG_KEY, False))
+    except Exception:
+        return False
+
+
+def set_quick_shutdown(on: bool) -> bool:
+    """Enable/disable one-turn shutdown.  Caller must already be local."""
+    try:
+        core.save_config({QUICK_CONFIG_KEY: bool(on)})
+    except Exception as exc:
+        core.log(f"quick shutdown config could not be saved: {exc}")
+        return quick_shutdown_enabled()
+    core.audit("quick_shutdown", "on" if on else "off", "saved", risk="high")
+    return bool(on)
+
+
+def set_utterance_context(confidence=None, owner_verified=None,
+                          authenticated=None) -> None:
+    """Attach local provenance to the next queued voice command.
+
+    ``confidence`` is an audio-quality/word-count estimate, not a Google
+    confidence score (the free Web Speech endpoint does not return one).
+    ``owner_verified`` is True/False when the voice lock ran, else None.
+    """
+    def _clamp(v):
+        try:
+            return max(0.0, min(1.0, float(v)))
+        except (TypeError, ValueError):
+            return None
+    with _CONTEXT_LOCK:
+        _CONTEXT.clear()
+        _CONTEXT.update({
+            "confidence": _clamp(confidence),
+            "owner_verified": (None if owner_verified is None
+                               else bool(owner_verified)),
+            "authenticated": (None if authenticated is None
+                              else bool(authenticated)),
+            "at": time.time(),
+        })
+
+
+def clear_utterance_context() -> None:
+    with _CONTEXT_LOCK:
+        _CONTEXT.clear()
+
+
+def _take_context() -> dict:
+    with _CONTEXT_LOCK:
+        rec = dict(_CONTEXT)
+        _CONTEXT.clear()
+    if not rec or time.time() - float(rec.get("at") or 0) > QUICK_CONTEXT_TTL:
+        return {}
+    rec.pop("at", None)
+    return rec
+
+
+def quick_shutdown_allowed(source: str, confidence, owner_verified,
+                           authenticated) -> tuple[bool, str]:
+    """Return ``(allowed, reason)``.  Every condition must hold."""
+    if source != "local":
+        return False, "not a local command"
+    if not quick_shutdown_enabled():
+        return False, "quick shutdown is off"
+    if authenticated is False:
+        return False, "not in an authenticated session"
+    if owner_verified is False:
+        return False, "the enrolled owner's voice was not verified"
+    try:
+        score = float(confidence)
+    except (TypeError, ValueError):
+        return False, "no command confidence"
+    if score < QUICK_MIN_CONFIDENCE:
+        return False, f"confidence {score:.2f} is below {QUICK_MIN_CONFIDENCE:.2f}"
+    return True, "verified owner, high confidence, local session"
+
+
+_QUICK_ON = re.compile(
+    r"^(?:(?:enable|turn\s+on|start)\s+quick\s+shutdown"
+    r"|quick\s+shutdown\s+(?:on|enable|chalu(?:\s+karo)?))$")
+_QUICK_OFF = re.compile(
+    r"^(?:(?:disable|turn\s+off|stop)\s+quick\s+shutdown"
+    r"|quick\s+shutdown\s+(?:off|disable|band(?:\s+karo)?))$")
+_QUICK_STATUS = re.compile(
+    r"^quick\s+shutdown(?:\s+(?:status|haal|state))?$")
 
 
 def pending_action() -> str:
@@ -229,8 +350,11 @@ def run_action(action: str, confirmed: bool = False) -> str:
 
 
 def _detect_action(t: str) -> str:
-    if "jarvis" in t.split():
-        return ""  # "shutdown jarvis" / "exit jarvis" remains a process exit
+    # "shutdown jarvis" / "exit jarvis" remains a process exit.  A leading
+    # "jarvis, ..." is already stripped by _norm, so a normal PC command that
+    # mentions the wake word still works.
+    if re.search(r"\b(?:shutdown|shut\s+down|exit|quit|terminate)\s+jarvis\b", t):
+        return ""
     if _SHUTDOWN.match(t):
         return "shutdown"
     if _RESTART.match(t):
@@ -252,19 +376,52 @@ def _detect_confirm(t: str) -> str:
     return action
 
 
-def command_hook(text: str, g: dict | None = None) -> bool:
+def command_hook(text: str, g: dict | None = None, confidence=None,
+                 owner_verified=None, authenticated=None) -> bool:
     """Fast local power hook.  True means the command was handled."""
     t = _norm(text)
     if not t:
         return False
     source = core.command_source()
 
+    # Explicit arguments win; otherwise use the provenance attached to the
+    # queued utterance (set by jarvis.py).  Typed input is authenticated.
+    if confidence is None and owner_verified is None and authenticated is None:
+        ctx = _take_context()
+        confidence = ctx.get("confidence")
+        owner_verified = ctx.get("owner_verified")
+        authenticated = ctx.get("authenticated")
+    if authenticated is None:
+        authenticated = True
+
+    # quick-shutdown setting (local only, explicit phrase) -----------------
+    if _QUICK_ON.match(t) or _QUICK_OFF.match(t) or _QUICK_STATUS.match(t):
+        if source != "local":
+            core.audit("quick_shutdown", t, "blocked: remote setting change", risk="high")
+            _say_remote_blocked()
+            return True
+        if _QUICK_STATUS.match(t):
+            state = "on" if quick_shutdown_enabled() else "off"
+            _say(f"Quick shutdown is {state}, sir.",
+                 f"Quick shutdown {state} hai, sir.",
+                 f"کوئیک شٹ ڈاؤن {state} ہے، سر۔")
+            return True
+        want = bool(_QUICK_ON.match(t))
+        set_quick_shutdown(want)
+        state = "enabled" if want else "disabled"
+        _say(f"Quick shutdown {state}. " +
+             ("A verified one-turn 'PC shutdown' will now run immediately."
+              if want else "PC shutdown still needs 'confirm shutdown'."),
+             f"Quick shutdown {state}. " +
+             ("Verified owner ka ek turn shutdown ab foran chalega."
+              if want else "Ab bhi 'confirm shutdown' zaroori hai."),
+             f"کوئیک شٹ ڈاؤن {state}۔")
+        return True
+
     if _CANCEL.match(t):
         if source != "local":
             core.audit("power_cancel", t, "blocked: remote power cancel", risk="high")
-            _say("Remote power commands are blocked. A local user must approve them.",
-                 "Remote power command block hai. Local user ki approval zaroori hai.",
-                 "ریموٹ پاور کمانڈ بلاک ہے۔ لوکل صارف کی منظوری ضروری ہے۔")
+            _say_remote_blocked()
             return True
         result = cancel()
     else:
@@ -272,9 +429,7 @@ def command_hook(text: str, g: dict | None = None) -> bool:
         if confirmed:
             if source != "local":
                 core.audit("power_confirm", confirmed, "blocked: remote confirmation", risk="high")
-                _say("Remote power commands are blocked. A local user must approve them.",
-                     "Remote power command block hai. Local user ki approval zaroori hai.",
-                     "ریموٹ پاور کمانڈ بلاک ہے۔ لوکل صارف کی منظوری ضروری ہے۔")
+                _say_remote_blocked()
                 return True
             result = confirm(confirmed)
         else:
@@ -283,12 +438,22 @@ def command_hook(text: str, g: dict | None = None) -> bool:
                 return False
             if source != "local":
                 core.audit("power_request", action, "blocked: remote power request", risk="high")
-                _say("Remote power commands are blocked. A local user must approve them.",
-                     "Remote power command block hai. Local user ki approval zaroori hai.",
-                     "ریموٹ پاور کمانڈ بلاک ہے۔ لوکل صارف کی منظوری ضروری ہے۔")
+                _say_remote_blocked()
                 return True
             if action == "lock":
                 result = execute("lock")
+            elif action == "shutdown" and quick_shutdown_enabled():
+                allowed, reason = quick_shutdown_allowed(
+                    source, confidence, owner_verified, authenticated)
+                if allowed:
+                    core.audit("quick_shutdown", t,
+                               "executing verified one-turn shutdown", risk="high")
+                    result = execute("shutdown")
+                else:
+                    # Any uncertainty falls back to the safe two-turn request.
+                    core.audit("quick_shutdown", t,
+                               f"confirmation fallback: {reason}", risk="high")
+                    result = request(action)
             else:
                 result = request(action)
 
