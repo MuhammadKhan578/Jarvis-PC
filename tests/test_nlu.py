@@ -64,6 +64,14 @@ class SpeechNormalizeTests(unittest.TestCase):
         self.assertEqual(nlu.normalize_for_speech("umm"), "")
         self.assertEqual(nlu.normalize_for_speech("yaar"), "")
 
+    def test_correction_marker_replaces_the_previous_command(self):
+        self.assertEqual(nlu.normalize_for_speech("no, open chrome"), "open chrome")
+        self.assertEqual(nlu.normalize_for_speech("nahi weather batao"), "weather batao")
+        self.assertEqual(nlu.normalize_for_speech("matlab play music"), "play music")
+
+    def test_bare_no_is_not_treated_as_noise(self):
+        self.assertEqual(nlu.normalize_for_speech("no"), "no")
+
     def test_mixed_language_command_survives(self):
         self.assertEqual(nlu.normalize_for_speech("please youtube pe music chalao"),
                          "youtube pe music chalao")

@@ -230,12 +230,16 @@ _ANSWER_WORDS = {
 def normalize_for_speech(text: str) -> str:
     """Normalisation used on a fresh speech-recognition transcript.
 
-    It never deletes a lone answer word.  If normalisation would empty the
-    transcript, only a real answer word is kept; pure noise becomes an empty
-    string so it is never queued as a command.
+    It removes noise, repairs known STT words, and applies a correction marker
+    ("no, open chrome" -> "open chrome").  It never deletes a lone answer word:
+    a bare "no" or "yes" is kept, and pure noise becomes an empty string so it
+    is never queued as a command.
     """
     cleaned = strip_leading_discourse(normalize(text))
     if cleaned:
+        was_correction, replacement = correction(cleaned)
+        if was_correction and replacement:
+            return replacement
         if (len(cleaned.split()) == 1
                 and cleaned.strip("'").lower() in _LEADING_DISCOURSE
                 and cleaned.strip("'").lower() not in _ANSWER_WORDS):
