@@ -33,6 +33,7 @@ token and the service must be online.
 | 24 | Phone → PC Device Link | `device_link.py` | One-time code pairs the phone on the LAN; any file is staged with a 200 MB cap; Jarvis asks where to save it by voice; confirmed save verifies bytes and never overwrites silently. `/link/command` carries voice commands from the phone without a SIM number. |
 | 25 | Free local voice line | `asterisk_line.py`, `asterisk/` | Asterisk (free) in WSL + SIP softphone: inbound speech commands on extension 1002 and opt-in outbound call to 1001 via AMI Originate. FastAGI records with consent, transcribes, runs the same guarded command hook, speaks the reply and logs a local transcript. No Twilio account or per-minute fee; real PSTN still needs a trunk/gateway. |
 | 26 | Robotics (simulation-first) | `robotics.py` | Adapter interface, deterministic simulator, workspace/speed/step guard, local two-turn move confirmation, guest/user/admin levels and a software emergency stop. Every simulated move says "SIMULATION ONLY"; no real robot driver ships. See `docs/ROBOTICS.md`. |
+| 27 | Real PC sensors | `sensors.py` | CPU, memory, disk, uptime, network, battery, temperature and fan readings from `psutil`; missing sensors are returned as unavailable with a note, never invented. See `docs/SENSORS.md`. |
 
 ## Runtime reality
 

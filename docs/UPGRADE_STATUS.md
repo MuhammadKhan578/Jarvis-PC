@@ -124,8 +124,12 @@ Partial.
   levels and a software emergency stop. See `docs/ROBOTICS.md`.
 - Added a real `robot_operation` tool that can report, request and stop, but
   cannot confirm its own move or change permissions.
-- There is still no real robot driver, no real sensor subsystem, no SLAM and
-  no certified safety function. PC telemetry and screenshots are not sensors.
+- Added `jarvis_core/sensors.py`: real `psutil` telemetry for CPU, memory,
+  disk, uptime, network, battery, temperature and fans. Missing sensors are
+  reported as unavailable, never invented. See `docs/SENSORS.md`.
+- There is still no real robot driver, no real robot sensor bus, no SLAM and
+  no certified safety function. PC telemetry and screenshots are not robot
+  sensors.
 
 ## Phase 8 - regression and acceptance
 

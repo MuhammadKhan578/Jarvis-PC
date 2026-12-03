@@ -23,7 +23,7 @@ import typing
 from . import (agent, asterisk_line, brain, calendar_tools, core, diagnostics, device_link,
                dictation, documents, games, hud, integrations, mail, mcp, media_tools,
                memory, persona, phone_line, power, privacy, research, resume, robotics,
-               showcase, tools, voice, workspace)
+               sensors, showcase, tools, voice, workspace)
 
 __version__ = "3.3"
 
@@ -1297,7 +1297,7 @@ __all__ = [
     "TOOLS", "__version__", "core", "memory", "research", "documents", "agent", "hud",
     "integrations", "diagnostics", "tools", "brain", "voice", "mail", "resume",
     "calendar_tools", "dictation", "workspace", "mcp", "persona", "privacy",
-    "showcase", "media_tools", "games", "robotics",
+    "showcase", "media_tools", "games", "robotics", "sensors",
 ]
 
 TOOLS = tools.TOOL_FUNCTIONS

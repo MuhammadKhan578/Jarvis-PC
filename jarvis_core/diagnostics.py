@@ -193,6 +193,11 @@ def run_checks(full: bool = True) -> dict:
         add("Robotics", True, robotics.controller().status_text())
     except Exception as e:
         add("Robotics", False, str(e))
+    try:
+        from . import sensors
+        add("Sensors", True, sensors.summary())
+    except Exception as e:
+        add("Sensors", False, str(e))
     add("Browser automation", "not found" not in _browser(), _browser())
     disk_ok, disk_detail = _disk_health()
     add("Disk", disk_ok, disk_detail)
@@ -267,6 +272,7 @@ def diagnostics_operation(action: str = "full") -> str:
       packages      - only check installed libraries
       internet      - only check connectivity
       audio         - only check microphone and speakers
+      sensors       - read real PC sensor values and list unavailable sensors
       speak         - run checks and read the result aloud
       fix           - install missing core packages and flush DNS
     """
@@ -297,6 +303,12 @@ def diagnostics_operation(action: str = "full") -> str:
         except Exception as e:
             out += f"\nAudio capability report failed: {e}"
         return out
+    if a in ("sensors", "sensor", "telemetry"):
+        try:
+            from . import sensors
+            return sensors.report()
+        except Exception as e:
+            return f"Sensor report failed: {e}"
     if a in ("fix", "repair"):
         return self_repair()
     result = run_checks(full=(a not in ("quick", "fast")))
