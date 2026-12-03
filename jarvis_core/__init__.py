@@ -22,8 +22,8 @@ import typing
 
 from . import (agent, asterisk_line, brain, calendar_tools, core, diagnostics, device_link,
                dictation, documents, games, hud, integrations, mail, mcp, media_tools,
-               memory, persona, phone_line, power, privacy, research, resume, showcase,
-               tools, voice, workspace)
+               memory, persona, phone_line, power, privacy, research, resume, robotics,
+               showcase, tools, voice, workspace)
 
 __version__ = "3.3"
 
@@ -774,6 +774,16 @@ def command_hook(user_input: str, g: dict | None = None) -> bool:
     except Exception as e:
         core.log(f"power command hook failed: {e}")
 
+    # Local robot status/stop/confirm phrases.  Movement is still a two-turn
+    # action: a move request is only executed by the local confirmation phrase,
+    # never by the model.
+    try:
+        if robotics.command_hook(user_input):
+            _cancel_legacy_question(g)
+            return True
+    except Exception as e:
+        core.log(f"robot command hook failed: {e}")
+
     # The user has moved to email: cancel any old temp-cleanup / kill / search
     # question so its yes/no handler can never steal this command.
     emailish = False
@@ -1287,7 +1297,7 @@ __all__ = [
     "TOOLS", "__version__", "core", "memory", "research", "documents", "agent", "hud",
     "integrations", "diagnostics", "tools", "brain", "voice", "mail", "resume",
     "calendar_tools", "dictation", "workspace", "mcp", "persona", "privacy",
-    "showcase", "media_tools", "games",
+    "showcase", "media_tools", "games", "robotics",
 ]
 
 TOOLS = tools.TOOL_FUNCTIONS

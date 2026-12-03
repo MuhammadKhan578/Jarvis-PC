@@ -188,6 +188,11 @@ def run_checks(full: bool = True) -> dict:
         add("Voice front-end", True, audio_frontend.short_summary(cap))
     except Exception as e:
         add("Voice front-end", False, str(e))
+    try:
+        from . import robotics
+        add("Robotics", True, robotics.controller().status_text())
+    except Exception as e:
+        add("Robotics", False, str(e))
     add("Browser automation", "not found" not in _browser(), _browser())
     disk_ok, disk_detail = _disk_health()
     add("Disk", disk_ok, disk_detail)

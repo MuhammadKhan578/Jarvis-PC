@@ -32,6 +32,7 @@ token and the service must be online.
 | 23 | Steam/Epic library | `games.py` | Real Steam manifest and Epic launcher metadata, update scan and disk-space check; install/update opens the real client only after confirmation. |
 | 24 | Phone → PC Device Link | `device_link.py` | One-time code pairs the phone on the LAN; any file is staged with a 200 MB cap; Jarvis asks where to save it by voice; confirmed save verifies bytes and never overwrites silently. `/link/command` carries voice commands from the phone without a SIM number. |
 | 25 | Free local voice line | `asterisk_line.py`, `asterisk/` | Asterisk (free) in WSL + SIP softphone: inbound speech commands on extension 1002 and opt-in outbound call to 1001 via AMI Originate. FastAGI records with consent, transcribes, runs the same guarded command hook, speaks the reply and logs a local transcript. No Twilio account or per-minute fee; real PSTN still needs a trunk/gateway. |
+| 26 | Robotics (simulation-first) | `robotics.py` | Adapter interface, deterministic simulator, workspace/speed/step guard, local two-turn move confirmation, guest/user/admin levels and a software emergency stop. Every simulated move says "SIMULATION ONLY"; no real robot driver ships. See `docs/ROBOTICS.md`. |
 
 ## Runtime reality
 
@@ -54,10 +55,13 @@ token and the service must be online.
   TTS and non-writing network reads were exercised directly.
 - Voice limits are not aspirational claims. There is no acoustic echo
   cancellation, noise suppression, music/vocal separation, local wake-word
-  detector, conversation timeout or voice barge-in. The wake word is checked
+  detector or voice barge-in; an idle active session does return to standby
+  after 3 minutes. The wake word is checked
   after cloud speech recognition. A virtual/loopback input is warned about and
   labelled, not silently trusted. `docs/VOICE_LIMITS.md` has the mandatory
   music-through-speakers result.
 - PC power confirmation is a local two-turn intent check, not biometric
   authentication. `shutdown /t 0` may start before it can be cancelled. A
   failed Windows command is reported as failed, never as success.
+- The robotics layer is a simulator by default. It does not include a real
+  driver, real sensors, SLAM or a certified hardware emergency stop.

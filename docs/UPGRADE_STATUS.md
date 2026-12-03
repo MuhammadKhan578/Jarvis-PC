@@ -88,12 +88,13 @@ See `docs/VOICE_LIMITS.md` for the mandatory music-through-speakers result.
 
 ## Phase 4 - critical-action coverage and permission levels
 
-Not complete.
+Partial.
 
 - Power is protected by the new nonce-style confirmation and local-source check.
-- Deletions, sends, purchases, admin changes and robot motion still rely on the
-  existing model-supplied `confirmed` flag and per-call guards.
-- No guest/user/admin/robot permission model yet.
+- Robot motion has its own two-turn local confirmation, guest/user/admin
+  permission level, motion guard and software emergency stop.
+- Deletions, sends, purchases and admin changes still rely on the existing
+  model-supplied `confirmed` flag and per-call guards.
 - Audit redaction exists for secrets but not for all message bodies.
 
 ## Phase 5 - encrypted remote access
@@ -115,18 +116,24 @@ delivery proof, configurable proactivity and stronger end-to-end diagnostics.
 
 ## Phase 7 - Level 4 modules
 
-Not started.
+Partial.
 
 - The HUD remains a Tkinter 2-D arc reactor.
-- No robotics adapter, simulator or motion safety layer.
-- No real sensor subsystem; PC telemetry and screenshots are not sensors.
+- Added `jarvis_core/robotics.py`: adapter interface, deterministic simulator,
+  workspace/speed/step guard, local two-turn move confirmation, permission
+  levels and a software emergency stop. See `docs/ROBOTICS.md`.
+- Added a real `robot_operation` tool that can report, request and stop, but
+  cannot confirm its own move or change permissions.
+- There is still no real robot driver, no real sensor subsystem, no SLAM and
+  no certified safety function. PC telemetry and screenshots are not sensors.
 
 ## Phase 8 - regression and acceptance
 
 Ongoing.
 
 - Existing tests are kept; none are disabled.
-- New tests: power safety, natural-language clean-up, audio capability report.
+- New tests: power safety, natural-language clean-up, audio capability report,
+  and robotics safety.
 - The full suite is run after every change.
 
 ## Known risks in the current working tree
@@ -140,14 +147,17 @@ Ongoing.
 - A `shutdown /t 0` that Windows has already started may not be cancellable.
 - Real music separation, barge-in and remote encryption are still missing and
   must not be described as done.
+- The robotics layer defaults to a simulator. A real adapter and its hardware
+  limits are not included; the software emergency stop is not a certified
+  safety function.
 
 ## Recommended next order
 
 1. Phase 2 completion: one shared normaliser for all local hooks, with a
    correction state that Gemini can also see.
 2. Phase 4: central critical-action registry with a one-time confirmation token
-   for delete/send/purchase/admin/robot actions.
+   for delete/send/purchase/admin actions.
 3. Phase 5: TLS or loopback/VPN-only Device Link with rate limiting.
 4. Phase 3: optional AEC/noise-suppression adapters behind capability checks;
    only claim what the selected device can prove.
-5. Level 3 completion, then the optional 3-D HUD and robotics simulator.
+5. Level 3 completion, then an optional 3-D HUD and a real robot adapter.
