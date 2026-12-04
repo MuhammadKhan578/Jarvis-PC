@@ -23,7 +23,7 @@ from . import core
 
 PROTOCOL_VERSION = "2024-11-05"
 SERVER_NAME = "jarvis-memory"
-SERVER_VERSION = "2.4.7"
+SERVER_VERSION = "2.4.8"
 
 # --------------------------------------------------------------------------- server
 _SERVER_TOOLS = [

@@ -110,11 +110,14 @@ no API keys, no logs, and no private data**.
   nothing is uploaded and it is not a biometric guarantee. "Hello Jarvis, kaise
   ho" now gets the instant local answer "Kya hua sir?". See
   `docs/RELEASE_NOTES_v2.4.6.md`.
-- **Safety and honest limits (v2.4.7, PC only)** - deterministic two-turn PC
-  shutdown/restart, spoken-correction clean-up, virtual-microphone warnings,
-  simulation-first robotics with a guarded move confirmation, real PC sensors
-  that never invent missing values, and Device Link attempt throttling. See
-  `docs/RELEASE_NOTES_v2.4.7.md`.
+- **Safety and honest limits (v2.4.8, PC only)** - deterministic two-turn PC
+  shutdown/restart, optional quick shutdown (local verified owner + high confidence,
+  explicit opt-in), central critical-action approvals, spoken-correction clean-up,
+  virtual-microphone warnings, simulation-first robotics with guarded confirmation,
+  real PC/external sensor reporting (no invented values), optional localhost 3D HUD
+  with 2D fallback, and optional Device Link TLS. No AEC, noise suppression or
+  music/vocal separation is claimed. Mobile v2.3.5 is not included here. See
+  `docs/RELEASE_NOTES_v2.4.8.md`.
 - Optional `jarvis_skills/` folder for your own Python skills.
 
 > Dictation latency depends on the microphone, phrase length, speech-recognition
