@@ -14,16 +14,18 @@ from __future__ import annotations
 
 import hmac
 import http.server
+import ipaddress
 import json
 import os
 import re
 import secrets
 import shutil
 import socket
+import ssl
 import threading
 import time
 import urllib.parse
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 
 from . import core, phone_line, rate_limit
 
@@ -31,10 +33,13 @@ DEFAULT_HOST = "0.0.0.0"          # LAN binding, not just localhost
 DEFAULT_PORT = 8766
 CONFIG_PORT_KEY = "device_link_port"
 CONFIG_DIR_KEY = "device_link_data_dir"
+CONFIG_TLS_KEY = "device_link_tls"
+CONFIG_ALLOW_PLAIN_KEY = "device_link_allow_plain_lan"
 MAX_UPLOAD_BYTES = 200 * 1024 * 1024      # 200 MB hard cap
 PAIR_CODE_TTL = 600                       # 10 minutes
 MAX_PAIR_ATTEMPTS = 5
 TOKEN_HEADER = "X-Jarvis-Token"
+CERT_VALID_DAYS = 825
 _READ_CHUNK = 64 * 1024
 
 # Per-client network throttles.  Pairing already has a global attempt cap; this
@@ -110,6 +115,147 @@ def lan_ip() -> str:
         return socket.gethostbyname(socket.gethostname())
     except Exception:
         return "127.0.0.1"
+
+
+# ---------------------------------------------------------------------------
+# Transport security (optional TLS with a local self-signed certificate)
+# ---------------------------------------------------------------------------
+def tls_enabled() -> bool:
+    """True when the Device Link listener uses HTTPS."""
+    try:
+        return bool(core.config_get(CONFIG_TLS_KEY, False))
+    except Exception:
+        return False
+
+
+def set_tls(on: bool) -> str:
+    """Enable/disable HTTPS.  Only the local user may change this."""
+    if core.command_source() != "local":
+        return "Only the local user on this PC can change Device Link transport security."
+    if on:
+        cert, key, message = ensure_certificate()
+        if not cert:
+            return message
+    core.save_config({CONFIG_TLS_KEY: bool(on)})
+    core.audit("device_link_tls", "on" if on else "off", "saved", risk="high")
+    if on:
+        return ("Device Link transport security is ON. Restart the listener "
+                "with 'device link start'. The phone must trust or accept the "
+                "local certificate on first connection.")
+    return ("Device Link transport security is OFF (plain HTTP). This is kept "
+            "for the current phone build; enable TLS as soon as the phone app "
+            "supports it. LAN only - never expose the port to the internet.")
+
+
+def cert_dir() -> str:
+    return os.path.join(runtime_dir(), "certs")
+
+
+def certificate_paths() -> tuple[str, str]:
+    folder = cert_dir()
+    return (os.path.join(folder, "device_link_cert.pem"),
+            os.path.join(folder, "device_link_key.pem"))
+
+
+def ensure_certificate(force: bool = False) -> tuple[str, str, str]:
+    """Create/reuse a self-signed certificate for this PC.
+
+    Returns ``(cert_path, key_path, message)``.  A missing optional library is
+    reported honestly instead of pretending TLS works.
+    """
+    cert_path, key_path = certificate_paths()
+    if not force and os.path.isfile(cert_path) and os.path.isfile(key_path):
+        return cert_path, key_path, "Using the existing Device Link certificate."
+    try:
+        from cryptography import x509
+        from cryptography.hazmat.primitives import hashes, serialization
+        from cryptography.hazmat.primitives.asymmetric import rsa
+        from cryptography.x509.oid import NameOID
+    except Exception as exc:
+        return "", "", ("TLS certificate generation needs the 'cryptography' "
+                        f"package, which is not available ({exc}). Device Link "
+                        "stays on plain HTTP; install cryptography and retry.")
+    try:
+        os.makedirs(cert_dir(), exist_ok=True)
+        key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        name = x509.Name([
+            x509.NameAttribute(NameOID.COMMON_NAME, "Jarvis Device Link"),
+            x509.NameAttribute(NameOID.ORGANIZATION_NAME, "Jarvis local"),
+        ])
+        addresses = {"127.0.0.1", "::1"}
+        local = lan_ip()
+        if local:
+            addresses.add(local)
+        sans = [x509.DNSName("localhost")]
+        for address in sorted(addresses):
+            try:
+                sans.append(x509.IPAddress(ipaddress.ip_address(address)))
+            except ValueError:
+                continue
+        now = datetime.now(timezone.utc)
+        cert = (x509.CertificateBuilder()
+                .subject_name(name)
+                .issuer_name(name)
+                .public_key(key.public_key())
+                .serial_number(x509.random_serial_number())
+                .not_valid_before(now - timedelta(days=1))
+                .not_valid_after(now + timedelta(days=CERT_VALID_DAYS))
+                .add_extension(x509.SubjectAlternativeName(sans), critical=False)
+                .add_extension(x509.BasicConstraints(ca=False, path_length=None),
+                               critical=True)
+                .sign(key, hashes.SHA256()))
+        with open(key_path, "wb") as handle:
+            handle.write(key.private_bytes(
+                encoding=serialization.Encoding.PEM,
+                format=serialization.PrivateFormat.TraditionalOpenSSL,
+                encryption_algorithm=serialization.NoEncryption()))
+        try:
+            os.chmod(key_path, 0o600)
+        except Exception:
+            pass
+        with open(cert_path, "wb") as handle:
+            handle.write(cert.public_bytes(serialization.Encoding.PEM))
+    except Exception as exc:
+        return "", "", f"Could not create a Device Link certificate: {core.truncate(str(exc), 200)}"
+    return cert_path, key_path, ("Created a local self-signed certificate for "
+                                 f"localhost and {lan_ip()}. Nothing left this PC.")
+
+
+def tls_context() -> ssl.SSLContext:
+    """Build a strict server context, raising a readable error on failure."""
+    cert_path, key_path, message = ensure_certificate()
+    if not cert_path:
+        raise RuntimeError(message)
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    try:
+        context.options |= ssl.OP_NO_COMPRESSION
+    except Exception:
+        pass
+    context.load_cert_chain(certfile=cert_path, keyfile=key_path)
+    return context
+
+
+def validate_bind_host(host: str) -> tuple[bool, str]:
+    """Refuse a public bind address.  Device Link is LAN/loopback only."""
+    value = str(host or "").strip()
+    if not value:
+        value = DEFAULT_HOST
+    if value in ("0.0.0.0", "::", "localhost"):
+        return True, ""
+    try:
+        address = ipaddress.ip_address(value)
+    except ValueError:
+        try:
+            resolved = socket.gethostbyname(value)
+            address = ipaddress.ip_address(resolved)
+        except Exception:
+            return False, f"'{value}' is not a local or private network address."
+    if address.is_loopback or address.is_private or address.is_link_local:
+        return True, ""
+    return False, (f"{value} is a public address. Device Link is LAN-only and "
+                   "must never be exposed to the internet. Use the PC's private "
+                   "LAN address or 127.0.0.1.")
 
 
 # ---------------------------------------------------------------------------
@@ -512,15 +658,24 @@ def upload_from_request(rfile, headers) -> tuple[dict, int]:
 def status_info() -> dict:
     with _SERVER_LOCK:
         running = _SERVER is not None
+    tls = tls_enabled()
+    warning = ""
+    if running and not tls:
+        warning = ("Plain HTTP is active for compatibility with the current "
+                   "phone build. Enable TLS with 'device link tls on' and "
+                   "restart. LAN only - never expose this port to the internet.")
     return {
         "ok": True,
         "service": "jarvis-device-link",
         "running": running,
         "port": _port(0),
         "ip": lan_ip(),
+        "tls": tls,
+        "scheme": "https" if tls else "http",
         "paired": bool(_load_state().get("token")),
         "pending_count": len(list_pending()),
         "staging_dir": incoming_dir(),
+        "warning": warning,
     }
 
 
@@ -680,25 +835,47 @@ def _serve(server) -> None:
         core.log(f"device link server stopped unexpectedly: {exc}")
 
 
-def start_server(host="", port=8766) -> str:
-    """Start the LAN listener in a daemon thread (non-blocking)."""
+def start_server(host="", port=8766, tls=None) -> str:
+    """Start the LAN listener in a daemon thread (non-blocking).
+
+    ``tls`` defaults to the saved setting.  HTTPS uses a local self-signed
+    certificate; plain HTTP is kept only for the current phone build.  A public
+    bind address is always refused.
+    """
     global _SERVER
     bind_host = str(host or DEFAULT_HOST).strip() or DEFAULT_HOST
     actual_port = _port(port)
+    allowed, reason = validate_bind_host(bind_host)
+    if not allowed:
+        core.audit("device_link_start", bind_host, "blocked: public bind",
+                   risk="high")
+        return reason
+    use_tls = tls_enabled() if tls is None else bool(tls)
     with _SERVER_LOCK:
         if _SERVER is not None:
             return f"Device Link is already running on {_SERVER.server_address}."
         try:
             server = http.server.ThreadingHTTPServer((bind_host, actual_port), DeviceLinkHandler)
+            if use_tls:
+                context = tls_context()
+                server.socket = context.wrap_socket(server.socket, server_side=True)
         except Exception as exc:
             return (f"Could not start Device Link on {bind_host}:{actual_port}: " +
                     core.truncate(str(exc), 240))
         _SERVER = server
     threading.Thread(target=_serve, args=(server,), name="jarvis-device-link", daemon=True).start()
     ip = lan_ip()
-    return (f"Device Link started on http://{ip}:{server.server_address[1]} "
-            f"(bound to {bind_host}:{server.server_address[1]}). On the phone enter that IP, "
-            "the port and the code from 'device link code'. Local network only.")
+    scheme = "https" if use_tls else "http"
+    message = (f"Device Link started on {scheme}://{ip}:{server.server_address[1]} "
+               f"(bound to {bind_host}:{server.server_address[1]}). On the phone enter that IP, "
+               "the port and the code from 'device link code'. Local network only; "
+               "never forward this port on your router.")
+    if use_tls:
+        message += " Accept the local self-signed certificate on the phone once."
+    else:
+        message += (" WARNING: this is plain HTTP for the current phone build. "
+                    "Run 'device link tls on' and restart when the phone supports HTTPS.")
+    return message
 
 
 def stop_server() -> str:
@@ -741,8 +918,22 @@ def device_link_operation(action="status", host="", port=8766, code="", file_id=
     if a == "status":
         s = status_info()
         return (f"Device Link: {'running' if s['running'] else 'stopped'}; LAN IP {s['ip']}; "
-                f"port {s['port']}; paired={'yes' if s['paired'] else 'no'}; "
-                f"pending files: {s['pending_count']}. See docs/PC_LINK.md for phone steps.")
+                f"port {s['port']}; transport {s['scheme'].upper()}; "
+                f"paired={'yes' if s['paired'] else 'no'}; "
+                f"pending files: {s['pending_count']}. "
+                + (s.get("warning") or "") +
+                " See docs/PC_LINK.md for phone steps.")
+    if a in ("tls", "tls_on", "secure", "https"):
+        return set_tls(True)
+    if a in ("tls_off", "insecure", "http"):
+        return set_tls(False)
+    if a in ("tls_status", "cert", "certificate"):
+        cert_path, key_path = certificate_paths()
+        state = "on" if tls_enabled() else "off"
+        exists = os.path.isfile(cert_path) and os.path.isfile(key_path)
+        return (f"Device Link TLS is {state}; certificate "
+                f"{'present' if exists else 'not created yet'} at {cert_path}. "
+                "The key is local-only and gitignored.")
     if a == "start":
         return start_server(host=host, port=port)
     if a == "stop":

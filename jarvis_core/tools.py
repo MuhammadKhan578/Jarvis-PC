@@ -10,14 +10,16 @@ import time
 
 from . import (asterisk_line, calendar_tools, core, device_link, dictation, games, mcp,
                media_tools, news, permissions, persona, phone_line, privacy, robotics,
-               sensors, showcase, smarthome, workspace)
+               sensor_hub, sensors, showcase, smarthome, workspace)
 from .agent import mission_operation, schedule_operation, skill_operation
 from .brain import brain_operation
 from .browser import browser_operation
 from .computer import file_operation, network_operation, system_operation, ui_operation
 from .diagnostics import diagnostics_operation
+from .health import health_operation
 from .documents import document_operation
 from .hud import hud_operation
+from .hud3d import hud3d_operation
 from .integrations import email_operation, integration_operation
 from .memory import archive_stats, memory_operation
 from .research import research_operation
@@ -197,6 +199,7 @@ TOOL_FUNCTIONS = [
     schedule_operation,
     skill_operation,
     diagnostics_operation,
+    health_operation,
     integration_operation,
     email_operation,
     calendar_tools.calendar_operation,
@@ -235,6 +238,7 @@ TOOL_FUNCTIONS = [
     device_link.device_link_confirm,
     games.game_operation,
     hud_operation,
+    hud3d_operation,
     config_operation,
     permissions.permission_operation,
     ultimate_status,
@@ -246,4 +250,5 @@ TOOL_FUNCTIONS = [
     news.news_brief,
     robotics.robot_operation,
     sensors.sensor_operation,
+    sensor_hub.sensor_hub_operation,
 ]

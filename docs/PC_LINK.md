@@ -13,6 +13,9 @@ no phone number involved. The Twilio voice line (`docs/PHONE_LINE.md`) is a
 - Port **8766** reachable on the LAN (allow Jarvis / Python through Windows
   Firewall for private networks if Windows asks).
 - No internet connection is needed. Nothing is uploaded anywhere.
+- Optional (recommended when the phone app supports it): **TLS/HTTPS** with a
+  local self-signed certificate. Current Android companion builds may still need
+  plain HTTP; Jarvis reports that honestly.
 
 ## Exact steps
 
@@ -103,9 +106,12 @@ blocked without confirmation, exactly as on the PC.
 - **Per-client throttle:** repeated wrong pairing codes or wrong tokens from one
   client trigger a temporary block (8 failures in 5 minutes for pairing, 8 in
   1 minute for tokens). This is a brake, not a substitute for a strong token.
-- **Not encrypted on the wire:** Device Link is plain HTTP on the LAN. Use a
-  trusted private Wi-Fi/hotspot and never expose port 8766 to the internet.
-  TLS is not implemented in this release.
+- **Transport security (honest):** Plain HTTP on the LAN is still supported for
+  the current phone build, but it is **not encrypted**. Run `device link tls on`
+  and restart the listener to use **HTTPS** with a local self-signed certificate
+  (the phone must trust it on first connect). Jarvis warns while plain HTTP is
+  active. **Never expose port 8766 to the internet** or forward it on a router.
+  Public bind addresses are refused.
 - **No auto-save:** every upload waits for an explicit destination; there is no
   default final folder and no claim of success before verification.
 - **No phone number / no Twilio:** this channel is not telephony. Phone calls

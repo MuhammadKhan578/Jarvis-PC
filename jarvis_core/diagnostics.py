@@ -185,9 +185,23 @@ def run_checks(full: bool = True) -> dict:
         if not selected and audio["microphones"]:
             selected = audio["microphones"][0]
         cap = audio_frontend.capabilities(selected)
-        add("Voice front-end", True, audio_frontend.short_summary(cap))
+        add("Voice front-end", bool(cap.get("trusted_for_commands")),
+            audio_frontend.short_summary(cap))
     except Exception as e:
         add("Voice front-end", False, str(e))
+    try:
+        from . import voice_id
+        vid = voice_id.VoiceID()
+        enabled = bool(getattr(vid, "enabled", False))
+        enrolled = bool(vid.has_enrollment())
+        if enabled and enrolled:
+            add("Voice lock", True, "owner enrolled and required")
+        elif enabled:
+            add("Voice lock", False, "enabled but no owner enrollment")
+        else:
+            add("Voice lock", True, "off (any speaker may issue voice commands)")
+    except Exception as e:
+        add("Voice lock", False, str(e))
     try:
         from . import robotics
         add("Robotics", True, robotics.controller().status_text())
@@ -198,6 +212,43 @@ def run_checks(full: bool = True) -> dict:
         add("Sensors", True, sensors.summary())
     except Exception as e:
         add("Sensors", False, str(e))
+    try:
+        from . import sensor_hub
+        adapters = sensor_hub.configured()
+        if adapters:
+            add("External sensors", True, sensor_hub.summary())
+        else:
+            add("External sensors", True,
+                "no external sensor configured (PC sensors only)")
+    except Exception as e:
+        add("External sensors", False, str(e))
+    try:
+        from . import permissions
+        add("Critical approval", True,
+            "strict local one-time codes" if permissions.strict_mode()
+            else "compatible; remote power/robot blocked")
+    except Exception as e:
+        add("Critical approval", False, str(e))
+    try:
+        from . import power
+        add("Quick shutdown", True,
+            "on (verified owner, high confidence, local only)"
+            if power.quick_shutdown_enabled()
+            else "off (confirm shutdown required)")
+    except Exception as e:
+        add("Quick shutdown", False, str(e))
+    try:
+        from . import device_link
+        link = device_link.status_info()
+        tls = bool(link.get("tls"))
+        running = bool(link.get("running"))
+        ok = (not running) or tls
+        detail = f"{'running' if running else 'stopped'}, {link.get('scheme','http').upper()}, port {link.get('port')}"
+        if running and not tls:
+            detail += " (plain HTTP kept for current phone build; LAN only)"
+        add("Device Link", ok, detail)
+    except Exception as e:
+        add("Device Link", False, str(e))
     add("Browser automation", "not found" not in _browser(), _browser())
     disk_ok, disk_detail = _disk_health()
     add("Disk", disk_ok, disk_detail)
@@ -231,7 +282,9 @@ def run_checks(full: bool = True) -> dict:
         add("Scheduler", False, str(e))
     return {
         "checks": checks,
-        "ok": all(c["ok"] for c in checks if c["name"] not in ("Optional packages", "Battery", "Browser automation")),
+        "ok": all(c["ok"] for c in checks if c["name"] not in (
+            "Optional packages", "Battery", "Browser automation",
+            "External sensors", "Quick shutdown", "Robotics")),
         "time": time.time(),
     }
 

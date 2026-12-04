@@ -85,6 +85,12 @@ CONFIG_DEFAULTS = {
     "email_send_method": "",
     "memory_enabled": True,
     "archive_enabled": True,
+    # Opt-in features are off by default and never enabled by a model.
+    "quick_shutdown": False,
+    "critical_approval": False,
+    "device_link_tls": False,
+    "hud3d": True,
+    "external_sensors": [],
 }
 
 
